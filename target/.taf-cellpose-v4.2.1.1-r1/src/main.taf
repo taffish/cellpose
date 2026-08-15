@@ -1,0 +1,2 @@
+<taf-app:container:ghcr.io/taffish/cellpose:4.2.1.1-r1$@[docker/podman: --init]>
+cellpose ::*ARGV*::

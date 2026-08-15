@@ -1,0 +1,128 @@
+#!/bin/sh
+set -eu
+
+mode="${1:-}"
+
+gui_variant() {
+    zstack="$1"
+    tmp="/tmp/taf-cellpose-gui-$$"
+    mkdir -p "$tmp"
+    pid=
+    trap 'test -z "$pid" || kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' 0 1 2 3
+    if [ "$zstack" = true ]; then
+        gui_args='--zstack'
+        port=5818
+        vnc_port=5918
+        display=:18
+        host_port=8766
+        x_socket=/tmp/.X11-unix/X18
+    else
+        gui_args=
+        port=5817
+        vnc_port=5917
+        display=:17
+        host_port=8765
+        x_socket=/tmp/.X11-unix/X17
+    fi
+    cellpose-gui --demo $gui_args --bind-address 127.0.0.1 \
+      --port "$port" --vnc-port "$vnc_port" --display "$display" --geometry 1000x800 \
+      --host-port "$host_port" --startup-timeout 90 >"$tmp/session.log" 2>&1 &
+    pid=$!
+    i=0
+    until grep -F 'Cellpose GUI is starting.' "$tmp/session.log" >/dev/null; do
+        kill -0 "$pid" 2>/dev/null || { cat "$tmp/session.log" >&2; exit 1; }
+        i=$((i + 1))
+        [ "$i" -lt 3 ] || {
+            echo 'Cellpose GUI starting marker was not visible within 3 seconds' >&2
+            cat "$tmp/session.log" >&2
+            exit 1
+        }
+        sleep 1
+    done
+    grep -F "http://127.0.0.1:${host_port}/vnc.html?autoconnect=1&resize=scale" "$tmp/session.log" >/dev/null
+    grep -F "ssh -N -L ${host_port}:127.0.0.1:${host_port} user@server" "$tmp/session.log" >/dev/null
+    grep -F 'Press Ctrl-C to stop this GUI session.' "$tmp/session.log" >/dev/null
+    grep -F 'Internal session logs:' "$tmp/session.log" >/dev/null
+    i=0
+    until curl -fsS "http://127.0.0.1:${port}/vnc.html" >/dev/null 2>&1 \
+      && grep -F 'Cellpose GUI is ready.' "$tmp/session.log" >/dev/null; do
+        kill -0 "$pid" 2>/dev/null || { cat "$tmp/session.log" >&2; exit 1; }
+        i=$((i + 1))
+        [ "$i" -lt 120 ] || { cat "$tmp/session.log" >&2; exit 1; }
+        sleep 1
+    done
+    starting_line="$(grep -n -m 1 -F 'Cellpose GUI is starting.' "$tmp/session.log" | cut -d: -f1)"
+    ready_line="$(grep -n -m 1 -F 'Cellpose GUI is ready.' "$tmp/session.log" | cut -d: -f1)"
+    [ "$starting_line" -lt "$ready_line" ]
+    kill -TERM "$pid"
+    status=0
+    wait "$pid" || status=$?
+    pid=
+    test "$status" -eq 143
+    grep -F 'Stopping Cellpose GUI (TERM).' "$tmp/session.log" >/dev/null
+    test ! -S "$x_socket"
+}
+
+gui2d() {
+    gui_variant false
+}
+
+gui3d() {
+    gui_variant true
+}
+
+gui_interrupt() {
+    tmp="/tmp/taf-cellpose-gui-interrupt-$$"
+    trap 'rm -rf "$tmp"' 0 1 2 3
+    mkdir -p "$tmp/bin"
+    cat >"$tmp/bin/curl" <<'EOF'
+#!/bin/sh
+sleep 30
+exit 1
+EOF
+    chmod 0755 "$tmp/bin/curl"
+    status=0
+    PATH="$tmp/bin:$PATH" timeout --preserve-status --signal=INT --kill-after=5 2 \
+      cellpose-gui --demo --bind-address 127.0.0.1 \
+        --port 5819 --vnc-port 5919 --display :19 --geometry 1000x800 \
+        --startup-timeout 90 >"$tmp/session.log" 2>&1 || status=$?
+    test "$status" -eq 130
+    grep -F 'Cellpose GUI is starting.' "$tmp/session.log" >/dev/null
+    ! grep -F 'Cellpose GUI is ready.' "$tmp/session.log" >/dev/null
+    grep -F 'Stopping Cellpose GUI (Ctrl-C).' "$tmp/session.log" >/dev/null
+    test ! -S /tmp/.X11-unix/X19
+}
+
+errors() {
+    tmp="/tmp/taf-cellpose-gui-errors-$$"
+    trap 'rm -rf "$tmp"' 0 1 2 3
+    mkdir -p "$tmp"
+    status=0
+    cellpose-gui --geometry invalid --demo >"$tmp/geometry.log" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -F 'must look like 1440x1000' "$tmp/geometry.log" >/dev/null
+    status=0
+    cellpose-gui --port 0 --demo >"$tmp/port-zero.log" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -F -- '--port must be a positive integer' "$tmp/port-zero.log" >/dev/null
+    status=0
+    cellpose-gui --port 65536 --demo >"$tmp/port-range.log" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -F -- '--port must be at most 65535' "$tmp/port-range.log" >/dev/null
+    status=0
+    cellpose-gui --demo -- /tmp/not-used >"$tmp/demo-image.log" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -F -- '--demo cannot be combined with IMAGE' "$tmp/demo-image.log" >/dev/null
+    status=0
+    cellpose-gui -- /tmp/missing.tif >"$tmp/image.log" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -F 'image does not exist' "$tmp/image.log" >/dev/null
+}
+
+case "$mode" in
+    gui2d) gui2d ;;
+    gui3d) gui3d ;;
+    gui-interrupt) gui_interrupt ;;
+    errors) errors ;;
+    *) echo 'usage: cellpose-gui-smoke {gui2d|gui3d|gui-interrupt|errors}' >&2; exit 2 ;;
+esac
