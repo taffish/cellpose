@@ -1,6 +1,0 @@
-{
-  "artifact": "taf-cellpose-v4.2.1.1-r1",
-  "schema": "taffish.build/v1",
-  "source_sha256": "56e5c994f2417269afb689984726a21223408b4a609e5bf9095102e28e0f494b",
-  "wrapper_sha256": "db6ee31dec9449583d16db02ee14361588840d4cc8c07ae6689f8017c2d6326d"
-}

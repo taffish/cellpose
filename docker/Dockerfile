@@ -1,10 +1,10 @@
-ARG CELLPOSE_VERSION=4.2.1.1
-ARG CELLPOSE_COMMIT=a54cb48849b7e225a81e8e43dcb042d42427f543
-ARG CELLPOSE_WHEEL_URL=https://files.pythonhosted.org/packages/cc/20/d9d1fa1abffc8dab4381116ea0d91e8f8e4315acc038b76679608c097649/cellpose-4.2.1.1-py3-none-any.whl
-ARG CELLPOSE_WHEEL_SHA256=6c5c5159fd459115bee390ffb01d94d5e1006b97c211bf3c1a7b37d5395a1a13
-ARG CELLPOSE_SOURCE_URL=https://files.pythonhosted.org/packages/0c/e4/3d4606883a5489b86fa6ab5f65b9d0a243810f64efb934033fe425089d5a/cellpose-4.2.1.1.tar.gz
-ARG CELLPOSE_SOURCE_SHA256=229eedea3977184202b2c87b3bd41c609facd742c7203bb4ad3cebd7b6bc6839
-ARG CELLPOSE_CONSTRAINTS_SHA256=b99baa34115d8761adce6dba2fdefc393903b4707f785b02a969e7695a889406
+ARG CELLPOSE_VERSION=4.3
+ARG CELLPOSE_COMMIT=9a86c9a448a3066be859638aebe8d042fc4ca14b
+ARG CELLPOSE_WHEEL_URL=https://files.pythonhosted.org/packages/a3/39/a8d4c3b66d5c1b958a70bed5336e38babf54c01b1003978ab5961191e0b1/cellpose-4.3-py3-none-any.whl
+ARG CELLPOSE_WHEEL_SHA256=702f83370f3c7cdd5740da601475d5f0df469274734b8a7bc8b4cc2f6ef23ab7
+ARG CELLPOSE_SOURCE_URL=https://files.pythonhosted.org/packages/89/e8/ebd998a465bdf8f3281426698812e1ecc0ee158f4fd82ec9faf236949768/cellpose-4.3.tar.gz
+ARG CELLPOSE_SOURCE_SHA256=90cb516de32657906e5be9642369d51c37f21059989b14acfe7916e28e793153
+ARG CELLPOSE_CONSTRAINTS_SHA256=9cd8652a61dbd5a89bd080212f5bdad105c8d14b73bca5c3fbe655c08e5f3e24
 ARG DINOV3_COMMIT=a044468d1846ac62ccf5ca3103fc500881fbeffe
 ARG DINOV3_SOURCE_SHA256=c990614a09f0d2021a40f535e0f645d058b5c7be00cf3498fe04d58f16fa93c3
 ARG WEBSOCKIFY_VERSION=0.13.0
@@ -16,7 +16,10 @@ ARG CELLPOSE_LOGO_SHA256=11fd5caf7ce1f3c0f9f4b283ac5f34981e604e8b68a7ede70457dbe
 ARG CELLPOSE_2D_HELP_SHA256=95624b151c732d7fe3dc6c7ec094291da4b708425837e45fa7e1a860f5f93d05
 ARG CELLPOSE_3D_HELP_SHA256=04da8a979dc2de964468c6cf0f315a2d54e44693dc5761e9ddc981a234e27d7c
 
-FROM debian:12-slim AS assets
+# Platform manifests are fixed by index digest. Refresh both Python stages together.
+# Debian packages follow bookworm security updates. On drift, audit dpkg-query
+# and both platforms before updating a base or dependency constraint.
+FROM debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS assets
 
 ARG CELLPOSE_WHEEL_URL
 ARG CELLPOSE_WHEEL_SHA256
@@ -37,8 +40,8 @@ RUN set -eux; \
     apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl; \
     mkdir -p /opt/assets /opt/noVNC /opt/gui; \
     curl --http1.1 -fSL --retry 5 --retry-delay 5 --retry-all-errors \
-      -o /opt/assets/cellpose-4.2.1.1-py3-none-any.whl "$CELLPOSE_WHEEL_URL"; \
-    echo "$CELLPOSE_WHEEL_SHA256  /opt/assets/cellpose-4.2.1.1-py3-none-any.whl" | sha256sum -c -; \
+      -o /opt/assets/cellpose-4.3-py3-none-any.whl "$CELLPOSE_WHEEL_URL"; \
+    echo "$CELLPOSE_WHEEL_SHA256  /opt/assets/cellpose-4.3-py3-none-any.whl" | sha256sum -c -; \
     curl --http1.1 -fSL --retry 5 --retry-delay 5 --retry-all-errors \
       -o /opt/assets/cellpose.tar.gz "$CELLPOSE_SOURCE_URL"; \
     echo "$CELLPOSE_SOURCE_SHA256  /opt/assets/cellpose.tar.gz" | sha256sum -c -; \
@@ -65,7 +68,7 @@ RUN set -eux; \
     echo "$CELLPOSE_3D_HELP_SHA256  /opt/gui/cellpose_gui.png" | sha256sum -c -; \
     rm -rf /tmp/novnc.tar.gz /var/lib/apt/lists/*
 
-FROM python:3.12.13-slim-bookworm AS builder
+FROM python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2 AS builder
 
 ARG CELLPOSE_VERSION
 ARG CELLPOSE_COMMIT
@@ -85,14 +88,14 @@ ARG CELLPOSE_LOGO_SHA256
 ARG CELLPOSE_2D_HELP_SHA256
 ARG CELLPOSE_3D_HELP_SHA256
 ARG PIP_INDEX_URL=https://pypi.org/simple
-ARG PYTORCH_CPU_INDEX_URL=https://download.pytorch.org/whl/cpu
+ARG TARGETARCH
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PIP_NO_CACHE_DIR=1
 ENV PIP_DEFAULT_TIMEOUT=120
 ENV PIP_RETRIES=5
 ENV PIP_INDEX_URL=${PIP_INDEX_URL}
-ENV PIP_EXTRA_INDEX_URL=${PYTORCH_CPU_INDEX_URL}
+
 ENV PYTHONNOUSERSITE=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV OMP_NUM_THREADS=1
@@ -100,12 +103,22 @@ ENV OPENBLAS_NUM_THREADS=1
 ENV PATH=/opt/cellpose/bin:${PATH}
 
 COPY docker/constraints.txt /tmp/cellpose-constraints.txt
-COPY --from=assets /opt/assets/cellpose-4.2.1.1-py3-none-any.whl /tmp/cellpose-4.2.1.1-py3-none-any.whl
+COPY --from=assets /opt/assets/cellpose-4.3-py3-none-any.whl /tmp/cellpose-4.3-py3-none-any.whl
 COPY --from=assets /opt/assets/cellpose.tar.gz /tmp/cellpose.tar.gz
 COPY --from=assets /opt/assets/dinov3.tar.gz /tmp/dinov3.tar.gz
 COPY --from=assets /opt/assets/websockify-0.13.0-py3-none-any.whl /tmp/websockify-0.13.0-py3-none-any.whl
 
+# CPU URLs and hashes come from the official PyTorch CPU index. Keep the
+# pinned Python constraints and both architectures aligned if links change.
+# All third-party assets below must still match the recorded upstream SHA.
 RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) torch_url="https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2"; \
+             vision_url="https://download-r2.pytorch.org/whl/cpu/torchvision-0.28.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=b545d46f4d2f9d30381281cf22874bfe1d32a8a7b0ee8396fccde89f30c6a9d9" ;; \
+      arm64) torch_url="https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=6f307c2c32d764ffc6ff6893b801fad6d4752f3e67966cb8abf1843427c02604"; \
+             vision_url="https://download-r2.pytorch.org/whl/cpu/torchvision-0.28.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=2f768c4f6d5adf6d5535061fd69ec44827608bac0e96e12114942a6fdfce1107" ;; \
+      *) exit 1 ;; \
+    esac; \
     test "$(sha256sum /tmp/cellpose-constraints.txt | cut -d ' ' -f 1)" = "$CELLPOSE_CONSTRAINTS_SHA256"; \
     python -m venv /opt/cellpose; \
     python -m pip install 'pip==26.2.1' 'setuptools==78.1.0' 'wheel==0.45.1'; \
@@ -113,8 +126,9 @@ RUN set -eux; \
       --constraint /tmp/cellpose-constraints.txt antlr4-python3-runtime; \
     python -m pip install --only-binary=:all: \
       --constraint /tmp/cellpose-constraints.txt \
-      'cellpose[all] @ file:///tmp/cellpose-4.2.1.1-py3-none-any.whl' \
+      'cellpose[all] @ file:///tmp/cellpose-4.3-py3-none-any.whl' \
       'websockify @ file:///tmp/websockify-0.13.0-py3-none-any.whl' \
+      "$torch_url" "$vision_url" matplotlib scikit-image \
       ftfy omegaconf regex scikit-learn submitit termcolor torchmetrics; \
     python -m pip install --no-deps --no-build-isolation /tmp/dinov3.tar.gz; \
     python -m pip uninstall -y wheel; \
@@ -189,7 +203,7 @@ RUN set -eux; \
     find /opt/cellpose -type d -name '__pycache__' -prune -exec rm -rf '{}' +; \
     find /opt/cellpose -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
-FROM python:3.12.13-slim-bookworm
+FROM python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONNOUSERSITE=1
@@ -214,6 +228,7 @@ RUN set -eux; \
             ca-certificates \
             curl \
             dbus-x11 \
+            xfonts-base \
             fonts-dejavu-core \
             libdbus-1-3 \
             libegl1 \
@@ -263,7 +278,7 @@ COPY --from=assets /opt/gui /opt/cellpose/share/gui
 
 RUN set -eux; \
     python -m pip check; \
-    cellpose --version | grep -E '^cellpose version:[[:space:]]+4\.2\.1\.1[[:space:]]*$' >/dev/null; \
+    cellpose --version | grep -E '^cellpose version:[[:space:]]+4\.3[[:space:]]*$' >/dev/null; \
     cellpose --help | grep -F 'Cellpose Command Line Parameters' >/dev/null; \
     cellpose-gui --help | grep -F 'official Cellpose Qt GUI through noVNC' >/dev/null; \
     websockify --help >/dev/null; \

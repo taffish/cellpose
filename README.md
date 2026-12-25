@@ -1,375 +1,206 @@
 # cellpose
 
-`cellpose` packages Cellpose 4.2.1.1 for TAFFISH, including the command-line
-interface, Python API, training and distributed extras, the CellposeDINO
-integration, and the official Qt graphical interface through noVNC.
+TAFFISH `cellpose` 4.3-r1 packages [MouseLand Cellpose 4.3](https://github.com/MouseLand/cellpose/releases/tag/v4.3) for CPU image analysis. Use the native command line, run a Python script, or work with the official Qt windows in a browser. The managed desktop can display and edit images offline without model weights.
 
-Package identity:
+| Package | Value |
+| --- | --- |
+| Kind and command | Tool • `taf-cellpose` |
+| Image | `ghcr.io/taffish/cellpose:4.3-r1` |
+| Platforms | Native `linux/amd64` and `linux/arm64` |
+| Source | [v4.3 commit](https://github.com/MouseLand/cellpose/tree/9a86c9a448a3066be859638aebe8d042fc4ca14b) and [PyPI wheel](https://pypi.org/project/cellpose/4.3/) |
+| Terms | Apache-2.0 packaging, BSD-3-Clause Cellpose software, separate component and data terms below |
 
-- name: `cellpose`
-- command: `taf-cellpose`
-- kind: `tool`
-- version: `4.2.1.1-r1`
-- image: `ghcr.io/taffish/cellpose:4.2.1.1-r1`
-- platforms: native `linux/amd64` and `linux/arm64`
-- app license: Apache-2.0
-- upstream: [MouseLand/cellpose v4.2.1.1](https://github.com/MouseLand/cellpose/releases/tag/v4.2.1.1)
+## Install and inspect
 
-## What This App Packages
-
-Cellpose segments cells and nuclei in 2D and 3D microscopy images. The thin
-default entry remains the upstream `cellpose` executable, and TAFFISH automatic
-command mode exposes the other installed executables and the complete Python
-environment. The app adds `cellpose-gui` only because a browser-accessible Qt
-session needs coordinated Xvfb, VNC, noVNC, readiness, and signal cleanup.
-
-The official `cellpose[all]` surface is retained: GUI, Dask/distributed,
-ND2, NRRD, Zarr, PyArrow, and BioImage.IO dependencies. CellposeDINO needs
-DINOv3 code that is not declared by the Cellpose wheel, so the DINOv3 commit
-current at the Cellpose release is explicitly pinned and licensed in the
-image. PyTorch and TorchVision come from the official CPU wheel index; this
-avoids multi-gigabyte CUDA libraries in a container that does not declare GPU
-runtime wiring.
-
-Pretrained weights are deliberately not embedded. Upstream downloads them on
-first model use from MouseLand's Hugging Face repository and honors
-`CELLPOSE_LOCAL_MODELS_PATH`. The four current model files range from about
-344 MB to 1.23 GB each and total about 4 GB, so bundling every model would make
-all users pull data they may never use. The small official GUI logo/help assets
-are embedded because upstream otherwise downloads them on first GUI launch.
-
-Exact dependency versions, source identities, checksums, and upstream license
-copies are stored under `/opt/cellpose/share/doc/` in the image.
-
-## Scope
-
-This app supports:
-
-- Cellpose CLI and Python API for preprocessing, segmentation, mask/flow
-  conversion, measurement, output export, and CPU training;
-- the official `cpsam_v2`, `cpsam`, `cpdino`, and `cpdino-vitb` model names
-  when the corresponding user-accessible weights are available;
-- 2D and 3D official Qt interfaces, manual mask editing, training controls,
-  and GUI exports through a browser-accessible noVNC session;
-- official all-extra formats and integrations, including TIFF, PNG, JPEG,
-  ND2, NRRD, Zarr/Dask, ROI files, and BioImage.IO APIs.
-
-This app does not bundle pretrained weights, microscopy datasets, an external
-cluster scheduler, a Jupyter service, CUDA/ROCm libraries, or GPU device
-configuration.
-
-DINOv3 is bundled only as the pinned runtime used by CellposeDINO backbones.
-Its standalone research training launchers and SLURM integration are not a
-second supported application surface: `scontrol` and site schedulers remain
-external, while DINOv3's optional Git provenance probe safely reports `N/A`
-when a source checkout and `git` are absent. The hard-link checkpoint helper's
-`cp` dependency is supplied by the base system and checked by smoke metadata.
-
-## Container Contents
-
-- `cellpose`: upstream CLI and default command.
-- `cellpose-gui`: public managed Qt/Xvfb/VNC/noVNC helper.
-- `cellpose-gui-launcher`: internal launcher for the official 2D/3D GUI.
-- `python`: Cellpose, DINOv3, PyTorch CPU, official extras, and frozen runtime.
-- Xvfb, twm, x11vnc, noVNC 1.7.0, Websockify 0.13.0, and Qt/X11 libraries.
-
-Runtime closure audit:
-
-| Upstream path | Image provider | Evidence or explicit boundary |
-| --- | --- | --- |
-| Cellpose CLI, Python and native extensions | frozen `/opt/cellpose` environment plus Debian runtime libraries | exact identity, `pip check`, `ldd`, core mask/flow smoke |
-| CellposeDINO backbones | pinned DINOv3 source and official CPU Torch wheels | import smoke plus real `cpdino-vitb` model inference |
-| TIFF/PNG/ND2/NRRD/Zarr/BioImage.IO | official `cellpose[all]` dependency closure | independent formats, distributed and GUI-export smoke |
-| Official Qt 2D/3D GUI | PyQt6/Qt, GUI assets, Xvfb, twm, x11vnc, noVNC and Websockify | independent 2D/3D readiness, real browser interaction and export |
-| Pretrained model files | user cache or explicit upstream download | not bundled; persistent-cache contract and network-enabled acceptance run |
-| Dask/DINO scheduler integration | Python adapters only | SLURM/PBS/LSF commands, site configuration and credentials are external |
-| DINO provenance/checkpoint helpers | optional `git` probe, system `cp`, external `scontrol` | `git` degrades to `N/A`; `cp` is in existence smoke; `scontrol` is outside the CellposeDINO runtime scope |
-
-## Command-Line Usage
-
-Inspect upstream options and identity:
+Once the release is in your TAFFISH index, install the exact version and inspect the two help systems.
 
 ```sh
-taf-cellpose -- --help
+taf install cellpose 4.3-r1
+taf-cellpose --version
+taf-cellpose --help
 taf-cellpose -- --version
+taf-cellpose -- --help
+taf-cellpose --compile cellpose --version
 ```
 
-Segment one image from the directory containing it:
+The wrapper handles the first help and version forms. `--` ends wrapper option parsing. The default command remains `cellpose`. Automatic command mode accepts the explicit executable name, for example `taf-cellpose python -m cellpose --version`. Use a trusted working directory containing your scripts and data. Command mode reconstructs a shell command. Use simple paths for mounts and literal quotes for trusted filenames with spaces.
 
 ```sh
-taf-cellpose cellpose \
-  --image_path image.tif \
-  --pretrained_model cpsam_v2 \
-  --save_png --verbose
+taf-cellpose python "'my analysis.py'"
 ```
 
-Process every supported image in a directory:
+## Choose and verify a model
+
+Weights are external. The four named models are independent choices. `cpsam_v2` is the default. Select one explicitly with `--pretrained_model` or point that option to your trusted checkpoint. Check the actual path with `--verbose` before relying on any result. An unknown identifier or missing custom path can silently select the default in a quiet run. A local file with a matching name can take precedence.
+
+The [MouseLand repository at revision 7c61431](https://huggingface.co/mouseland/cellpose-sam/tree/7c61431b5fbb078f3296754bd15d9f51b320f837) provides the following files. The image contains no weights.
+
+| Model | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `cpdino-vitb` | 343,599,997 | `3ed4c06a3963ab13ff377d4e2957174aaaf637434eb031ae9931fcbfaf9a217f` |
+| `cpsam_v2` | 1,233,586,851 | `0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667` |
+| `cpsam` | 1,233,587,898 | `e1440429eb384f95afe32bcba6510f90d518eaedc917ede549bed6804004abe2` |
+| `cpdino` | 1,213,987,717 | `fad0dda262554922da1c5ab0e0004b00c1b14b8a48bea6781b89222567577573` |
+
+Review the terms before downloading or sharing. For a fresh personal path, run these commands in the directory where you will work. Stop if the directory already exists. This example fetches only `cpdino-vitb` and records a checksum inventory for later rechecking.
 
 ```sh
-taf-cellpose cellpose \
-  --dir images \
-  --pretrained_model cpsam_v2 \
-  --save_png --save_outlines --verbose
+mkdir cellpose-models
+base=https://huggingface.co/mouseland/cellpose-sam/resolve
+rev=7c61431b5fbb078f3296754bd15d9f51b320f837
+curl -fL "$base/$rev/cpdino-vitb" -o cellpose-models/cpdino-vitb
+echo '3ed4c06a3963ab13ff377d4e2957174aaaf637434eb031ae9931fcbfaf9a217f  cellpose-models/cpdino-vitb' > model.sha256
+shasum -a 256 -c model.sha256
 ```
 
-For volumetric data, review upstream axis/channel semantics before using
-`--do_3D`, `--z_axis`, or `--channel_axis`:
+Use only files that pass verification. For another member substitute the name and corresponding hash. A site administrator can download once into a private staging directory, check the hashes, record the revision and publish a site-wide directory to authorized users when permitted. Give ordinary users read-only access and directory traversal. Keep other files and user lists out of the shared cache. Recheck files after transfer or interrupted downloads. For existing 4.2 caches, the filename alone does not prove identity.
+
+Choose one of these mount configurations. For a shared cache, substitute its absolute path for `$PWD/cellpose-models`. Docker and Podman here run with external networking disabled. For Apptainer use the approved site network policy. If the runtime resets a custom home to a read-only account path, use `taf-cellpose env HOME="$HOME" cellpose ...` or `taf-cellpose env HOME="$HOME" python ...` with the writable home already mounted by the wrapper. Apptainer 1.5.3 rejects a direct `--env HOME=...` override. Where supported, append `--net --network none` for offline command-line work.
 
 ```sh
-taf-cellpose cellpose \
-  --image_path stack.tif --do_3D --z_axis 0 \
-  --pretrained_model cpsam_v2 --save_tif
+export TAFFISH_CONTAINER_BACKEND=docker
+export TAFFISH_DOCKER_RUN_ARGS="--network none -v $PWD/cellpose-models:/models:ro --env CELLPOSE_LOCAL_MODELS_PATH=/models"
 ```
 
-Run a Python analysis or training program in the packaged environment:
-
 ```sh
-taf-cellpose python analysis.py
+export TAFFISH_CONTAINER_BACKEND=podman
+export TAFFISH_PODMAN_RUN_ARGS="--network none -v $PWD/cellpose-models:/models:ro --env CELLPOSE_LOCAL_MODELS_PATH=/models"
 ```
 
-The first form after `taf-cellpose` is significant. Use
-`taf-cellpose -- --help` when passing an option directly to the default
-Cellpose command. For ordinary work, the explicit
-`taf-cellpose cellpose ...` form makes the upstream executable boundary clear.
-
-Current automatic command mode reconstructs a shell command. For paths with
-spaces, preserve literal quotes as part of the argument:
-
 ```sh
-taf-cellpose cellpose --image_path "'data/my image.tif'" --save_png
-taf-cellpose python "'scripts/my analysis.py'"
+export TAFFISH_CONTAINER_BACKEND=apptainer
+export TAFFISH_APPTAINER_RUN_ARGS="--bind $PWD/cellpose-models:/models:ro --env CELLPOSE_LOCAL_MODELS_PATH=/models"
 ```
 
-## Pretrained Model Cache
+By default Cellpose uses `~/.cellpose/models`. Explicit `CELLPOSE_LOCAL_MODELS_PATH` overrides that directory. Missing weights may trigger an upstream download from the mutable `main` branch. The 4.3 downloader disables certificate validation and performs no checksum check. Prefer the pinned host download above. With a read-only cache, missing keys can cause a network attempt or a write error. For `--add_model` or GUI model management create a separate writable personal directory first. Registration copies a file and updates `gui_models.txt`, without proving the checkpoint loads. Never load untrusted scripts, model files, NumPy session data or training lists.
 
-Without a persistent mount, an ephemeral container may download a selected
-model again on a later run. Create a host cache and mount it read-write while
-setting the upstream cache variable:
+## Process images on CPU
+
+Use a fresh writable copy of your inputs. The examples below use the model mounted above and write outputs in the working tree. The shorter option examples in the notes assume the same `--pretrained_model cpdino-vitb` setting.
 
 ```sh
-mkdir -p cellpose-models
-TAFFISH_DOCKER_RUN_ARGS="-v $PWD/cellpose-models:/models -e CELLPOSE_LOCAL_MODELS_PATH=/models" \
-  taf-cellpose cellpose \
-    --image_path image.tif --pretrained_model cpsam_v2 --save_png
+taf-cellpose cellpose --image_path "'data/my image.tif'" \
+  --pretrained_model cpdino-vitb --save_png --save_tif --verbose
+taf-cellpose cellpose --dir images \
+  --pretrained_model cpdino-vitb --save_png --save_outlines --verbose
+taf-cellpose cellpose --image_path stack.tif --do_3D --z_axis 0 --channel_axis -1 \
+  --pretrained_model cpdino-vitb --save_tif --verbose
 ```
 
-Once the required file is present, the same command can run without network.
-For controlled deployments, pre-populate that directory and mount it read-only
-with `:ro`. Model downloads originate from
-`https://huggingface.co/mouseland/cellpose-sam/`; verify upstream terms and the
-model identity required by your study.
+### Check axes after loading
 
-## GUI Usage
+Use `--image_path` for one file and `--dir` for directory selection. Inspect the shape returned by `cellpose.io.imread_2D` or `imread_3D` and compare your exports with the source coordinates. A session and a TIFF can agree while both have the wrong shape.
 
-The helper needs a host-to-container port mapping. This loopback-only example
-maps host port 8765 to the default noVNC port 5801 and opens generated demo
-data without downloading a model:
+- **2D channels first.** The 4.3 reader already rearranged a 3×112×136 TIFF to 112×136×3. Passing `--channel_axis 0` to `cellpose --image_path first.tif --save_tif` moved the axes again. The command exited 0 with all-background 136×3 masks in both files. Omitting that option for this input restored the expected 112×136 output. Check the loaded array before reusing any axis from the file.
+- **Grayscale stacks.** For a Z,Y,X TIFF, `--do_3D --z_axis 0` alone can raise an out-of-range channel error. In the stack example, `--channel_axis -1` selects a reader that adds a singleton channel after X. For four-dimensional arrays that reader can infer channels from the smallest dimension. Check the inferred order for each layout.
+- **Short stacks.** A three-slice mask from the example had the same shape and values as the session, yet the TIFF reported one RGB page with three samples per pixel and axes `SYX`. Check the session, TIFF tags and how your reader distinguishes depth from colour. If necessary, save a separate copy with explicit spatial axes and reopen it in the target application.
 
-Do not use bare `taf-cellpose` or raw `cellpose --Zstack` as the container GUI
-entry. Those upstream forms expect an existing desktop display and do not
-provide the managed URL, readiness, logs, or signal cleanup contract. Use the
-`cellpose-gui` helper for both official 2D and 3D interfaces.
+### Protect files and check each export
+
+Use new writable directories and backup copies. Check the permissions of existing files as well as their parent directories. Compare bytes, decoded labels and dimensions with the current session. Reusing names can mix results from different runs.
+
+**Where exports go.** With no `--savedir`, `cellpose --image_path p.tif --save_tif --dir_above` can overwrite `./p_cp_masks.tif` on exit 0 and leave `../p_cp_masks.tif` stale. The same applies to `./p.tif` and files directly selected by `--dir .`. Cellpose takes two parent steps on the file path as written before resolving it. From the directory containing `images`, `images/p.tif` places the mask above `images`, as does an absolute path to that file. Check both locations and protect old files.
+
+For a predictable destination, create an empty directory, mount it writable and pass its container path to `--savedir`. This overrides `--dir_above`. Omit `--output_name` for a single image. A nonexistent directory fails before inference. With `--dir` and `--savedir` pointing to the same directory, Cellpose keeps the default mask suffix.
+
+**Empty arguments.** In command mode the wrapper drops the empty shell argument in `--savedir ''`. Cellpose sees a missing value and exits 2 before writing a session. Direct native invocation preserves that empty argument. The spelling `--savedir=` also passes an empty value through the wrapper. This selects the working directory, even with `--dir_above`. Combining that empty value with `--output_name` can fail in `samefile` after replacing the session for either a single image or directory input.
+
+Under the selected directory, `--in_folders` groups masks, flows, image outlines and text outlines in `masks/`, `flows/`, `outlines/` and `txt_outlines/`. Plots stay at the top of that directory. Sessions and ROI ZIPs still go beside each input when written.
+
+| Invocation | 4.3 behaviour and a safer choice |
+| --- | --- |
+| `cellpose --image_path p.tif --save_tif --savedir out --output_name _mask` | Even with a writable existing `out`, the command can overwrite `p_seg.npy` next to the input, then exit 1 in `samefile` with a `TypeError`. No new `out/p_mask.tif` is written. `--no_npy` preserves the old session but the export still fails. Existing mask files may survive unchanged. |
+| Single file, one naming option | Use just `--savedir out` for `out/p_cp_masks.tif` or just `--output_name _mask` for `p_mask.tif` beside the image. Both can overwrite existing files. With `--dir images`, a distinct existing output directory and a custom suffix worked together. |
+| `--save_png`, `--save_tif`, `--save_txt` or `--save_flows` | Each enables the export branch affected by the single-file naming fault. `--no_npy` suppresses the usual `*_seg.npy` write only. `--save_rois` runs separately and ordinarily writes `*_rois.zip` beside the input. An earlier export error can prevent it. |
+| `--save_mpl` and `--save_outlines` | Neither alone opens the export branch. For nonempty 2D images request outlines with `--save_tif` or `--save_png`. TIFF plus `--save_mpl` can exit 0 with no plot. For RGB use `--save_png --save_mpl` and check `*_cp_output*.png`. Plotting requires PNG output to be enabled, Matplotlib and a suitable layout. Use TIFF for 3D masks. |
+| `--save_png --save_tif` | An unwritable `*_cp_masks.png` can remain stale on exit 0 while the session and `*_cp_masks.tif` update. A permission warning appeared with a 0400 file and was absent with a read-only file mount. Check stderr, verify fresh bytes and decode both masks. A writable copy allowed the PNG to update. |
+| Empty masks and ROI export | `io.save_masks` and `io.save_rois` can leave an old PNG, plot, outline, text, flow file or ROI ZIP while a newly written TIFF contains only zeros. Use unique names and inspect the mask before accepting any sidecar. Compare actual ZIP members with label IDs, since empty contours can be skipped. |
+
+### Prepare crops and train
+
+Use `taf-cellpose python -m cellpose.gui.make_train --help` for the native slice generator. Choose `--tiff_masks` with `name_masks.tif` or `--seg_masks` with `name_seg.npy`. Work on lowercase `name.tif` copies and avoid other occurrences of `.tif` in the path. The lookup uses literal string replacement.
+
+- With `--tiff_masks` and `upper.TIF`, 4.3 can silently read the source image as its own labels even when `upper_masks.tif` exists. All three sessions had incorrect labels on exit 0. The same image bytes in a lowercase pair produced the expected labels. A missing companion can instead yield a warning and only unlabelled crops on exit 0.
+- For Z,Y,X TIFF stacks read with a final channel, use `--z_axis 0 --channel_axis -1`. A conversion error can be printed while the program continues writing crops from the original array. Reject the affected run. Check the YX, ZY and ZX files in `train/` against the source planes and labels before reuse.
+- Use `cellpose --train --dir` with image and mask pairs. A single `--image_path` cannot train. With `--train --dir data --file_list new.npy` a valid `train_files` list and matching flows reached a `channel_axis` argument error in `_get_batch` after the save path was announced. No new checkpoint was written. Avoid list mode in 4.3. Check for sidecar flow files and reload the new checkpoint from `models/`. Recheck normalization, gradients and outputs before comparing versions.
+
+### Other upstream entry points
+
+**BioImage.IO model export fails in 4.3.** `taf-cellpose python -m cellpose.export --help` works. The [official export step](https://github.com/MouseLand/cellpose/blob/v4.3/docs/models.rst) writes under `/opt/cellpose/lib/python3.12/site-packages/models/<weight-stem>/`, independently of the working directory and model cache. A read-only installation fails at directory creation. Missing `rgb_3D.tif` can trigger an HTTP download. With a private writable mount and a local test image, `convert_image` received `channel_axis` twice and failed before loading weights. An existing `cellpose_model.zip` remained unchanged. Avoid this exporter, keep shared installations protected and never upload an unverified file. Packaging beyond this error and website upload were not tested.
+
+**Dask configuration.** The Python API `cellpose.contrib.distributed_segmentation.myLocalCluster` overwrites `~/.config/dask/distributed_cellpose_dask_config.yaml` at startup and removes it on normal context exit by default. `persist_config=True` retains the replacement. Back up existing settings, use a private writable HOME, create `~/.config/dask` and set a fresh `config_name`. Local checks used only an isolated loopback worker and synthetic Zarr arrays.
+
+## Open the official GUI in your browser
+
+Choose **one** of the following commands in a fresh terminal. Docker and Podman map host port 8765 to HTTP port 5801 on the private container network. Publish only on host loopback. Apptainer normally shares the host network. Use a free display and two free ports and bind the helper itself to loopback. In all cases the desktop is unencrypted and allows control of the session. Use a trusted host and trusted local users.
 
 ```sh
+TAFFISH_CONTAINER_BACKEND=docker \
 TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" \
   taf-cellpose cellpose-gui --host-port 8765 --demo
 ```
 
-The helper immediately prints the intended browser URL, an SSH tunnel pattern,
-Ctrl-C instructions, and its temporary log directory. Wait for
-`Cellpose GUI is ready`, then open the printed URL. Keep that terminal open;
-Ctrl-C stops Cellpose, noVNC, VNC, the window manager, and Xvfb and returns
-status 130 with a stopping confirmation.
+```sh
+TAFFISH_CONTAINER_BACKEND=podman \
+TAFFISH_PODMAN_RUN_ARGS="-p 127.0.0.1:8765:5801" \
+  taf-cellpose cellpose-gui --host-port 8765 --demo
+```
 
-### Testing the GUI from a source checkout
+```sh
+TAFFISH_CONTAINER_BACKEND=apptainer \
+  taf-cellpose env HOME="$HOME" cellpose-gui --bind-address 127.0.0.1 \
+    --port 8765 --host-port 8765 --vnc-port 8810 --display :175 --demo
+```
 
-With the current TAFFISH runtime, `taf run` is not a supported entry for this
-long-running GUI: its host-side runner buffers the session output and Ctrl-C
-can stop the outer SBCL process without forwarding the signal to the attached
-container. This is a TAFFISH core runner boundary, not a `cellpose-gui`
-cleanup path. Do not use `taf run ... cellpose-gui` for local GUI acceptance.
+1. Keep the foreground terminal open. The start message gives the host URL, tunnel, stop key and temporary log location. For remote work run `ssh -N -L 8765:127.0.0.1:8765 user@server` locally. VNC has no password by default. `--password` adds authentication without TLS and can expose the value in process arguments or history. Keep remote access inside SSH.
+2. Wait for `Cellpose GUI is ready.` and open [the noVNC desktop](http://127.0.0.1:8765/vnc.html?autoconnect=1&resize=scale). The helper checks the application window, desktop services, HTTP page and VNC handshake. Model computations and user data still need separate verification.
+3. For a file replace `--demo` with `-- image.tif` or `--zstack -- stack.tif`. The generated 3D demo uses `--zstack --demo`. In the 3D window try the **ortho** checkbox. Viewing, manual editing and export work without model weights. For inference include the verified model mount and environment variable in the same backend run arguments.
+4. Save to the mounted working directory before closing the Qt window or pressing Ctrl-C in the terminal. The managed helper stops its desktop and returns 130 on Ctrl-C or 143 on TERM through the attached Docker or Podman runtime, or through the foreground Apptainer job group. The internal temporary directory is removed on shutdown. Startup failures show component log tails. Check the port mapping, display number, cache permissions and logs if startup fails.
 
-Build the real wrapper and test that wrapper instead:
+On Apptainer keep an interactive job-control shell and its terminal open. Close the Qt window normally or use Ctrl-C. For automated TERM handling, signal the foreground job group while keeping its controlling shell alive. Targeting the Apptainer `starter` process alone failed to forward TERM. The helper catches HUP, preserves an earlier stop request and tries stderr if stdout is closed. Forced termination or losing the terminal can still interrupt message delivery or cleanup. Check the process tree, both listening ports, the display lock and socket and the printed session directory after interrupted shutdown. Avoid removing shared X11 objects or unrelated files.
+
+The virtual desktop defaults to 1440×1000. The main window fills it. Browser scaling keeps the aspect ratio, so a wide or tall viewport can have unused margins. Use `taf-cellpose cellpose-gui --help` for display, geometry, HTTP/VNC ports, URL and timeout options. Allow 90 seconds by default. The displayed `--host-port` must match your mapping. Publishing a port or mapping a different number does not change what the helper prints.
+
+The upstream bare `taf-cellpose` and `taf-cellpose -- --Zstack` expect an existing X desktop and local logo/help assets or network access. They can abort without a display. The internal `cellpose-gui-launcher` starts Qt with packaged assets and still needs X. The managed `cellpose-gui` wraps the official windows with Xvfb, twm, x11vnc, Websockify and noVNC. It stores per-session logs under a private `/tmp` directory. Qt and Cellpose can also store preferences, help assets, logging and caches in the mounted home directory. Protect the home and working directory from untrusted access.
+
+### From a source checkout
+
+Use the generated wrapper for long sessions to see the startup announcement and deliver signals directly to the runtime. In a separate development test with TAFFISH 0.13.0, `taf run` showed no live startup text while the port was already open. Ctrl-C returned 1 and left the attached container running. We stopped that container separately. For a locally built candidate image use these commands at the project root.
 
 ```sh
 taf build
 TAFFISH_CONTAINER_BACKEND=docker \
 TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" \
-  target/taf-cellpose-v4.2.1.1-r1 \
-    cellpose-gui --host-port 8765 --demo
+  target/taf-cellpose-v4.3-r1 cellpose-gui --host-port 8765 --demo
 ```
 
-Installed users should continue to use the shorter `taf-cellpose` examples in
-this document and in `taf-cellpose --help`. The checkout-only build command is
-intentionally absent from the installed terminal help.
 
-Open a real 2D image or the 3D GUI:
+## Runtime, scope and verification
 
-```sh
-TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" \
-  taf-cellpose cellpose-gui --host-port 8765 -- image.tif
+| Capability | Provider and checks | Limits |
+| --- | --- | --- |
+| CLI, Python, training | Official `cellpose[all]` wheel, Python 3.12, CPU PyTorch 2.13.0 and TorchVision 0.28.0 | No CUDA, ROCm, device wiring, datasets or Jupyter service |
+| CellposeDINO | DINOv3 code at [a044468](https://github.com/facebookresearch/dinov3/tree/a044468d1846ac62ccf5ca3103fc500881fbeffe) plus separately verified weights | Independent DINOv3 research launchers and SLURM jobs are outside the Cellpose runtime. The optional Git probe can report N/A. System `cp` is available for checkpoint copies. |
+| Images and labels | TIFF, PNG, JPEG, ND2, NRRD, Zarr, PyArrow, BioImage.IO, ROI, Matplotlib and scikit-image | Local TIFF, PNG, NRRD, mask, flow, ROI and Zarr checks use synthetic arrays. The local BioImage.IO model exporter fails as described above. Instrument-specific ND2 files and remote services require separate validation. |
+| Distributed processing | Dask, distributed, jobqueue and upstream adapters | Cluster configuration, authentication, schedulers such as `scontrol` and remote data are external |
+| Desktop | PyQt6, software rendering, packaged official logos/help images, Xvfb, twm with core fonts, x11vnc, Websockify 0.13.0, noVNC 1.7.0 | Keep all host endpoints private. Reading external resources, remote data, model downloads or external integrations can require network access. |
 
-TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" \
-  taf-cellpose cellpose-gui --host-port 8765 --zstack -- stack.tif
-```
+The Dockerfile pins the Python base manifest, Cellpose artifacts, DINOv3, noVNC and CPU wheel hashes. System packages resolve against live Debian indexes. The constrained Python installation uses live distribution indexes. Exact package records, source identities and license copies are under `/opt/cellpose/share/doc/`. Rebuilding against a changed index can change the result. Recheck inputs and the complete runtime after any rebuild.
 
-`cellpose-gui --help` lists geometry, internal HTTP/VNC/display ports, printed
-URL host/port, password, and startup timeout. `--` separates helper options
-from the optional image. The GUI can open without weights for viewing, manual
-annotation, and export; running model inference or training requires the
-selected model file and appropriate resources.
+Native local Docker images measured about 2.12 GB on amd64 and 1.94 GB on arm64. These sizes include the full Python, Qt, Torch and image-processing dependencies. On arm64, Torch accounts for about 428 MiB, PyQt6 202 MiB, PyArrow 130 MiB and SciPy 71 MiB. Multi-stage construction avoids shipping build caches, apt indexes, selected package tests, development headers and static libraries. Keep space for a separate model cache, temporary files and outputs. Large stacks and training can need tens of gigabytes of memory. CPU inference can take minutes even for a small image.
 
-The default no-password mode is intended only with a loopback host binding.
-On a remote machine keep the published port on `127.0.0.1` and use the SSH
-tunnel printed at startup. `--password` adds VNC authentication but no TLS, and
-its value may be visible in process listings or shell history. Loopback plus
-SSH is the preferred contract.
+The manifest defines ten offline tests plus a combined command inventory. Coverage includes source identity, imports, mask and flow conversion, local file formats, distributed arrays, real Qt export, separate managed 2D and 3D sessions, interruption, invalid options and a failing window manager. Build-time probes are limited to imports, identity, commands and runtime libraries. Real model inference, browser actions and terminal signals need separate runtime checks. Synthetic engineering fixtures give no evidence of biological accuracy, throughput or suitability for your study.
 
-Podman uses its backend-specific run-argument variable:
+### Validation scope
 
-```sh
-TAFFISH_PODMAN_RUN_ARGS="-p 127.0.0.1:8765:5801" \
-  taf-cellpose cellpose-gui --host-port 8765 --demo
-```
+The original 11 representative engineering tasks passed in their tested configurations. These covered command dispatch, single images, directories, 3D stacks, data APIs, training and reload, slice generation, model handling, native Qt and the managed 2D and 3D desktops. Including the official BioImage.IO model export brings the result to **11 of 12**, with that export failing. The examples above also document failures within otherwise working tasks. Native and wrapped 4.3 commands showed the same failures in the paired checks. No upstream behaviour was changed.
 
-Apptainer normally shares the host network namespace; choose a free port and
-bind the helper itself to loopback:
+Native runtime checks covered Docker and Podman on arm64, plus Docker, Podman and Apptainer on amd64. The additional paired reproductions used amd64 Docker. The offline command inventory, ten manifest tests, desktop lifecycle checks and individual counterexamples are separate from the task count.
 
-```sh
-TAFFISH_CONTAINER_BACKEND=apptainer \
-  taf-cellpose cellpose-gui --bind-address 127.0.0.1 \
-    --port 8765 --host-port 8765 --demo
-```
+## License and citation
 
-Docker is the release-test backend. Podman and Apptainer follow the documented
-contracts but remain backend-specific maintainer validation boundaries.
+The TAFFISH packaging uses Apache-2.0. The [Cellpose license](https://github.com/MouseLand/cellpose/blob/v4.3/LICENSE) is BSD-3-Clause. Review [DINOv3’s own agreement](https://github.com/facebookresearch/dinov3/blob/a044468d1846ac62ccf5ca3103fc500881fbeffe/LICENSE.md) before use or redistribution. The image retains that agreement at `/opt/cellpose/share/doc/dinov3/LICENSE.md`. Distribution of those materials must carry its terms and a copy of the agreement. Acknowledge their use in applicable research publications. Qt, noVNC, Websockify and other dependencies retain their own terms.
 
-## Inputs and Outputs
+The [model card](https://huggingface.co/mouseland/cellpose-sam) lists BSD-3-Clause. [Upstream](https://github.com/MouseLand/cellpose/blob/v4.3/README.md) identifies the training data and annotated dataset as CC-BY-NC. Assess model, data and site-sharing permissions separately.
 
-The CLI accepts a single path with `--image_path` or a directory with `--dir`.
-Supported readers include common 2D formats and multi-dimensional TIFF, ND2,
-and NRRD; the correct channel and Z axes depend on the source layout. Training
-uses image/mask pairs and upstream naming/filter options. Never infer axis or
-channel meaning solely from array shape for production microscopy data.
-
-Common upstream outputs beside an input image include:
-
-- `*_seg.npy`: Cellpose session data used for GUI reload and mask editing;
-- `*_cp_masks.png` or `*_cp_masks.tif`: integer-labelled masks;
-- optional `*_cp_outlines.txt`, outline images, flow images, ROI archives, and
-  summary files selected by CLI flags or GUI export actions.
-
-Cellpose may overwrite outputs with the same upstream-defined name. Work in a
-controlled output directory or preserve prior results before rerunning.
-
-## Resources, Networking, and Platform
-
-Both declared architectures are native. The image is CPU-only and the GUI
-uses software rendering; no host display or GPU is required. Small 2D images
-can run with several GB of RAM, while large images, 3D stacks, training, and
-distributed materialization can need 16–32 GB or more plus temporary disk.
-CPU training and 3D inference may be slow.
-
-Runtime internet is only needed for uncached model weights, remote user data,
-or explicitly networked integrations. The GUI shell and demo are offline.
-BioImage.IO example/export code can resolve remote resources when directed to
-them. `dask-jobqueue` supplies adapters, but real SLURM/PBS/LSF executables,
-cluster configuration, authentication, and networking belong to the target
-site and are not hidden inside this image.
-
-The image is large because it retains the full official all-extra Python,
-Torch, Qt, BioImage.IO, PyArrow, and distributed surface. CUDA packages and all
-pretrained model weights are excluded. Multi-stage construction removes
-resolver caches, package tests, development headers, static archives, bytecode,
-and apt indexes without deleting supported readers or runtime libraries.
-The measured local images are 2,025,087,534 bytes on amd64 and 1,841,873,758
-bytes on arm64. On arm64 the 1.4 GB Python environment is dominated by Torch
-(428 MB), PyQt6 (202 MB), PyArrow (130 MB), SciPy (71 MB), imagecodecs (60 MB),
-and OpenCV (38 MB). Further material reduction would remove a declared
-inference, GUI, distributed, BioImage.IO, or microscopy-format capability; no
-significant safe build-residue margin remains.
-
-## Boundaries and Troubleshooting
-
-- A model-download error means the selected weight is absent and runtime
-  network access is unavailable; use the persistent cache contract above.
-- If the browser cannot connect, confirm the host mapping targets the helper's
-  container `--port` and that `--host-port` matches the host side.
-- If GUI startup times out, inspect the printed log directory for separate
-  Xvfb, window-manager, VNC, noVNC, and Cellpose logs.
-- GUI readiness proves that noVNC responds and a real Qt window is visible; it
-  does not mean a large image or model operation has completed.
-- CPU-only is an intentional portable baseline. Adding `--use_gpu` cannot make
-  this image GPU-enabled; a future GPU-specific app/release would need explicit
-  CUDA/ROCm dependencies and backend device policy.
-- Tiny synthetic smoke does not establish biological validity, production-scale
-  speed, correct microscopy axes, or suitability of a pretrained model.
-
-## Testing
-
-Nine independent offline smoke paths cover exact package/provenance identity,
-real mask-to-flow conversion and mask reconstruction, PNG/outline/text export,
-Dask/Zarr conversion, NRRD/TIFF and BioImage.IO imports, a real PyQt6 main
-window with mask/session export, independent 2D and 3D managed noVNC readiness,
-startup-period Ctrl-C, ready-state TERM, residue cleanup, and invalid inputs.
-Full GUI smoke is kept out of Dockerfile build-time checks so QEMU arm64 builds
-use stable identity/help/dynamic-library probes rather than timing-sensitive
-rendering.
-
-These checks validate packaging and integration, not scientific correctness on
-user data. Production-data visual interpretation, large-image responsiveness,
-and model suitability remain explicit acceptance boundaries for the user's
-images and model choice.
-
-The generated wrapper was exercised separately for help, version, option
-passthrough, automatic Python command mode, and the managed GUI. Browser QA
-reached the real Qt main window over noVNC, rendered the generated microscopy
-image, opened the Models menu, and found no browser warnings or errors. The
-real wrapper printed its startup card before readiness and passed Ctrl-C both
-during readiness and after ready with status 130; an attached-runtime TERM
-returned 143. Every lifecycle run printed a stopping confirmation and left no
-container or listening port.
-
-After correcting the 3D demo fixture to the upstream-compatible `Z x Y x X`
-grayscale shape, the rebuilt wrapper also opened the real 3D Qt window with a
-seven-plane stack. Browser QA opened its Models menu and changed the canvas to
-the three-view orthographic layout; browser logs were empty. The independent
-3D smoke passed on amd64 and arm64, and the browser session closed with
-Ctrl-C 130 and no residue.
-
-The development-only `taf run` path was also audited separately. It buffered
-the long-running GUI output and Ctrl-C interrupted the outer SBCL runner rather
-than the attached container, so it is deliberately excluded from supported GUI
-examples. The resulting audit container was stopped, and the source-checkout
-instructions above use the verified target wrapper instead.
-
-A network-enabled acceptance run downloaded the official 328 MiB
-`cpdino-vitb` weight into an ephemeral container, loaded it through the pinned
-DINOv3 integration, and completed CPU segmentation of the synthetic 128×128
-TIFF with non-empty session and mask outputs. Inference took about 203 seconds
-and the full command about 214 seconds on the local arm64 test host. This proves
-the packaged model path works; it also reinforces that production performance
-and scientific suitability must be evaluated with the user's own data.
-
-## License and Citation
-
-TAFFISH packaging is Apache-2.0. Cellpose software is BSD-3-Clause. DINOv3 is
-included under its own custom license, copied to
-`/opt/cellpose/share/doc/dinov3/LICENSE.md`; users must review its attribution,
-use, and other terms. noVNC, Websockify, model weights, training data, and all
-transitive packages retain their own terms. Upstream identifies its annotated
-datasets separately from the BSD software license; do not assume that code,
-weights, and data share one license.
-
-Please cite the current model work according to upstream guidance:
-
-Pachitariu M, Rariden M, Stringer C. *Cellpose-SAM: superhuman generalization
-for cellular segmentation*. bioRxiv (2025).
-[doi:10.1101/2025.04.28.651001](https://doi.org/10.1101/2025.04.28.651001).
-
-Also consult the upstream citation page for earlier Cellpose publications:
-
-- documentation: <https://cellpose.readthedocs.io/>
-- GUI guide: <https://cellpose.readthedocs.io/en/latest/gui.html>
-- models: <https://cellpose.readthedocs.io/en/latest/models.html>
-- source: <https://github.com/MouseLand/cellpose>
+For Cellpose-SAM cite Pachitariu M, Rariden M and Stringer C, [Cellpose-SAM: superhuman generalization for cellular segmentation](https://doi.org/10.1101/2025.04.28.651001), bioRxiv (2025). For training and other methods see the [upstream citation guide](https://github.com/MouseLand/cellpose/blob/v4.3/README.md#citation), [documentation](https://cellpose.readthedocs.io/), [GUI guide](https://cellpose.readthedocs.io/en/latest/gui.html) and [model reference](https://cellpose.readthedocs.io/en/latest/models.html).

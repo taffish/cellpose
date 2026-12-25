@@ -5,8 +5,7 @@ mode="${1:-}"
 
 gui_variant() {
     zstack="$1"
-    tmp="/tmp/taf-cellpose-gui-$$"
-    mkdir -p "$tmp"
+    tmp="$(mktemp -d /tmp/taf-cellpose-gui-XXXXXXXX)"
     pid=
     trap 'test -z "$pid" || kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' 0 1 2 3
     if [ "$zstack" = true ]; then
@@ -25,7 +24,7 @@ gui_variant() {
         x_socket=/tmp/.X11-unix/X17
     fi
     cellpose-gui --demo $gui_args --bind-address 127.0.0.1 \
-      --port "$port" --vnc-port "$vnc_port" --display "$display" --geometry 1000x800 \
+      --port "$port" --vnc-port "$vnc_port" --display "$display" --geometry 1440x1000 \
       --host-port "$host_port" --startup-timeout 90 >"$tmp/session.log" 2>&1 &
     pid=$!
     i=0
@@ -54,6 +53,7 @@ gui_variant() {
     starting_line="$(grep -n -m 1 -F 'Cellpose GUI is starting.' "$tmp/session.log" | cut -d: -f1)"
     ready_line="$(grep -n -m 1 -F 'Cellpose GUI is ready.' "$tmp/session.log" | cut -d: -f1)"
     [ "$starting_line" -lt "$ready_line" ]
+    grep -E 'Desktop 1440x1000 window=[0-9]+ x=-?[0-4] y=-?[0-4] width=1440 height=1000' "$tmp/session.log"
     kill -TERM "$pid"
     status=0
     wait "$pid" || status=$?
@@ -72,19 +72,18 @@ gui3d() {
 }
 
 gui_interrupt() {
-    tmp="/tmp/taf-cellpose-gui-interrupt-$$"
+    tmp="$(mktemp -d /tmp/taf-cellpose-gui-interrupt-XXXXXXXX)"
     trap 'rm -rf "$tmp"' 0 1 2 3
     mkdir -p "$tmp/bin"
-    cat >"$tmp/bin/curl" <<'EOF'
+    cat >"$tmp/bin/cellpose-gui-launcher" <<'EOF'
 #!/bin/sh
-sleep 30
-exit 1
+exec sleep 30
 EOF
-    chmod 0755 "$tmp/bin/curl"
+    chmod 0755 "$tmp/bin/cellpose-gui-launcher"
     status=0
     PATH="$tmp/bin:$PATH" timeout --preserve-status --signal=INT --kill-after=5 2 \
       cellpose-gui --demo --bind-address 127.0.0.1 \
-        --port 5819 --vnc-port 5919 --display :19 --geometry 1000x800 \
+        --port 5819 --vnc-port 5919 --display :19 --geometry 1440x1000 \
         --startup-timeout 90 >"$tmp/session.log" 2>&1 || status=$?
     test "$status" -eq 130
     grep -F 'Cellpose GUI is starting.' "$tmp/session.log" >/dev/null
@@ -94,9 +93,8 @@ EOF
 }
 
 errors() {
-    tmp="/tmp/taf-cellpose-gui-errors-$$"
+    tmp="$(mktemp -d /tmp/taf-cellpose-gui-errors-XXXXXXXX)"
     trap 'rm -rf "$tmp"' 0 1 2 3
-    mkdir -p "$tmp"
     status=0
     cellpose-gui --geometry invalid --demo >"$tmp/geometry.log" 2>&1 || status=$?
     test "$status" -eq 2
@@ -119,10 +117,29 @@ errors() {
     grep -F 'image does not exist' "$tmp/image.log" >/dev/null
 }
 
+gui_failure() {
+    tmp="$(mktemp -d /tmp/taf-cellpose-gui-failure.XXXXXXXX)"
+    trap 'rm -rf "$tmp"' 0 1 2 3
+    printf '%s\n' '#!/bin/sh' 'echo controlled-twm-exit >&2' 'exit 0' >"$tmp/twm"
+    chmod 0755 "$tmp/twm"
+    status=0
+    PATH="$tmp:$PATH" cellpose-gui --demo --bind-address 127.0.0.1 \
+        --port 5820 --vnc-port 5920 --display :20 --startup-timeout 30 \
+        >"$tmp/session.log" 2>&1 || status=$?
+    cat "$tmp/session.log"
+    test "$status" -eq 1
+    grep -F 'twm exited (status 0)' "$tmp/session.log" >/dev/null
+    grep -F 'controlled-twm-exit' "$tmp/session.log" >/dev/null
+    ! grep -F 'Cellpose GUI is ready.' "$tmp/session.log" >/dev/null
+    test ! -S /tmp/.X11-unix/X20
+    test ! -e /tmp/.X20-lock
+}
+
 case "$mode" in
     gui2d) gui2d ;;
     gui3d) gui3d ;;
     gui-interrupt) gui_interrupt ;;
+    gui-failure) gui_failure ;;
     errors) errors ;;
-    *) echo 'usage: cellpose-gui-smoke {gui2d|gui3d|gui-interrupt|errors}' >&2; exit 2 ;;
+    *) echo 'usage: cellpose-gui-smoke {gui2d|gui3d|gui-interrupt|gui-failure|errors}' >&2; exit 2 ;;
 esac

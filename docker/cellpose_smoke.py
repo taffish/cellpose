@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 
-EXPECTED_VERSION = "4.2.1.1"
+EXPECTED_VERSION = "4.3"
 EXPECTED = {
     "cellpose": EXPECTED_VERSION,
     "dinov3": "0.0.1",

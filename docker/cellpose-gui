@@ -1,316 +1,441 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env python3
+"""Open the official Cellpose Qt GUI through noVNC."""
 
-usage() {
-    cat <<'EOF'
-cellpose-gui - open the official Cellpose Qt GUI through noVNC
+import argparse
+import base64
+import contextlib
+import ctypes
+import http.client
+import ipaddress
+import os
+import pwd
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
 
-Usage:
-  cellpose-gui [options] [-- IMAGE]
-  cellpose-gui [options] --demo
 
-Options:
-  --demo             open a generated image; no model download is needed
-  --zstack           open the Cellpose 3D GUI
-  --port PORT        noVNC HTTP port in the container (default: 5801)
-  --vnc-port PORT    internal VNC port (default: 5901)
-  --display DISPLAY  X display to create (default: :1)
-  --geometry WxH     virtual screen size (default: 1440x1000)
-  --bind-address IP  noVNC listen address (default: 0.0.0.0)
-  --url-host HOST    host printed in the browser URL (default: 127.0.0.1)
-  --host-port PORT   host port printed in the URL (default: --port)
-  --password PASS    require a VNC password
-  --no-password      do not require a VNC password (default)
-  --startup-timeout SEC  readiness timeout (default: 90)
-  -h, --help         show this help
+def arguments():
+    parser = argparse.ArgumentParser(
+        description="Open the official Cellpose Qt GUI through noVNC.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog='Example: TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" '
+               'taf-cellpose cellpose-gui --host-port 8765 --demo',
+        allow_abbrev=False)
+    parser.add_argument("--demo", action="store_true", help="open a generated image")
+    parser.add_argument("--zstack", action="store_true", help="open the 3D GUI")
+    parser.add_argument("--port", type=int, default=5801, help="noVNC HTTP port")
+    parser.add_argument("--vnc-port", type=int, default=5901, help="internal VNC port")
+    parser.add_argument("--display", default=":1", help="X display number")
+    parser.add_argument("--geometry", default="1440x1000", help="screen WxH")
+    shared = Path("/.singularity.d").exists() or "APPTAINER_CONTAINER" in os.environ
+    parser.add_argument("--bind-address", default="127.0.0.1" if shared else "0.0.0.0",
+                        help="IPv4 listen address, use loopback on shared networks")
+    parser.add_argument("--url-host", default="127.0.0.1", help="printed browser host")
+    parser.add_argument("--host-port", type=int, help="printed browser port, defaults to --port")
+    parser.add_argument("--password", help="VNC password (visible in process arguments, no TLS)")
+    parser.add_argument("--no-password", action="store_const", dest="password", const=None,
+                        help="disable VNC authentication")
+    parser.add_argument("--startup-timeout", type=int, default=90, help="seconds to readiness")
+    parser.add_argument("image", metavar="IMAGE", nargs="?", help="image to open after --")
+    a = parser.parse_args()
+    if a.host_port is None:
+        a.host_port = a.port
+    for name in ("port", "vnc_port", "host_port", "startup_timeout"):
+        value = getattr(a, name)
+        option = "--" + name.replace("_", "-")
+        if value <= 0:
+            parser.error(option + " must be a positive integer")
+        if name != "startup_timeout" and value > 65535:
+            parser.error(option + " must be at most 65535")
+    if a.port == a.vnc_port:
+        parser.error("--port and --vnc-port must differ")
+    if not re.fullmatch(r":[1-9][0-9]*", a.display):
+        parser.error("--display number must be a positive integer")
+    if not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", a.geometry):
+        parser.error("--geometry must look like 1440x1000")
+    try:
+        ipaddress.IPv4Address(a.bind_address)
+    except ValueError:
+        if a.bind_address != "localhost":
+            parser.error("--bind-address needs an IPv4 address or localhost")
+    if not re.fullmatch(r"[\w.:-]+", a.url_host):
+        parser.error("invalid --url-host")
+    if a.demo and a.image is not None:
+        parser.error("--demo cannot be combined with IMAGE")
+    if a.image is not None and not Path(a.image).is_file():
+        parser.error("image does not exist: " + a.image)
+    return a
 
-Example:
-  TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8765:5801" \
-    taf-cellpose cellpose-gui --host-port 8765 --demo
-EOF
-}
 
-demo=false
-zstack=false
-port=5801
-vnc_port=5901
-display=:1
-geometry=1440x1000
-bind_address=0.0.0.0
-url_host=127.0.0.1
-host_port=
-password=
-startup_timeout=90
+def report(message, error=False):
+    try:
+        print(message, flush=True, file=sys.stderr if error else sys.stdout)
+    except (OSError, ValueError):
+        # Closed terminal pipes must never prevent the remaining teardown.
+        pass
 
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --demo) demo=true; shift ;;
-        --zstack) zstack=true; shift ;;
-        --port) port="${2:?missing value for --port}"; shift 2 ;;
-        --vnc-port) vnc_port="${2:?missing value for --vnc-port}"; shift 2 ;;
-        --display) display="${2:?missing value for --display}"; shift 2 ;;
-        --geometry) geometry="${2:?missing value for --geometry}"; shift 2 ;;
-        --bind-address) bind_address="${2:?missing value for --bind-address}"; shift 2 ;;
-        --url-host) url_host="${2:?missing value for --url-host}"; shift 2 ;;
-        --host-port) host_port="${2:?missing value for --host-port}"; shift 2 ;;
-        --password) password="${2:?missing value for --password}"; shift 2 ;;
-        --no-password) password=; shift ;;
-        --startup-timeout) startup_timeout="${2:?missing value for --startup-timeout}"; shift 2 ;;
-        -h|--help) usage; exit 0 ;;
-        --) shift; break ;;
-        -*) echo "cellpose-gui: unknown helper option: $1" >&2; usage >&2; exit 2 ;;
-        *) break ;;
-    esac
-done
 
-require_integer() {
-    option="$1"
-    value="$2"
-    case "$value" in
-        ''|*[!0-9]*) echo "cellpose-gui: $option must be a positive integer" >&2; exit 2 ;;
-    esac
-    [ "$value" -gt 0 ] || {
-        echo "cellpose-gui: $option must be a positive integer" >&2
-        exit 2
-    }
-}
+def identity(path):
+    s = path.lstat()
+    return s.st_dev, s.st_ino, stat.S_IFMT(s.st_mode), s.st_uid
 
-require_port() {
-    require_integer "$1" "$2"
-    [ "$2" -le 65535 ] || {
-        echo "cellpose-gui: $1 must be at most 65535" >&2
-        exit 2
-    }
-}
 
-case "$geometry" in
-    *x*) width="${geometry%%x*}"; height="${geometry#*x}" ;;
-    *) width=; height= ;;
-esac
-geometry_valid=true
-case "$width" in ''|*[!0-9]*) geometry_valid=false ;; esac
-case "$height" in ''|*[!0-9]*) geometry_valid=false ;; esac
-if [ "$geometry_valid" = true ]; then
-    [ "$width" -gt 0 ] && [ "$height" -gt 0 ] || geometry_valid=false
-fi
-[ "$geometry_valid" = true ] && [ "$geometry" = "${width}x${height}" ] || {
-    echo 'cellpose-gui: --geometry must look like 1440x1000' >&2
-    exit 2
-}
+def probe(host, port, password):
+    """Verify the local page and a fresh WebSocket-to-VNC connection."""
+    with contextlib.closing(http.client.HTTPConnection(host, port, timeout=1.5)) as connection:
+        connection.request("GET", "/vnc.html")
+        response = connection.getresponse()
+        if response.status != 200 or b"noVNC" not in response.read(262144):
+            return False
+    with socket.create_connection((host, port), timeout=1.5) as sock, sock.makefile("rb") as f:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET /websockify HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                      f"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {key}\r\n"
+                      "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n").encode())
+        if not f.readline(512).startswith(b"HTTP/1.1 101"):
+            return False
+        for _ in range(32):
+            if f.readline(1024) == b"\r\n":
+                break
+        else:
+            return False
 
-case "$display" in
-    :*) display_number="${display#:}" ;;
-    *) display_number= ;;
-esac
-require_integer '--display number' "$display_number"
-require_port '--port' "$port"
-require_port '--vnc-port' "$vnc_port"
-require_integer '--startup-timeout' "$startup_timeout"
-[ -n "$bind_address" ] || { echo 'cellpose-gui: --bind-address must not be empty' >&2; exit 2; }
-[ -n "$url_host" ] || { echo 'cellpose-gui: --url-host must not be empty' >&2; exit 2; }
-if [ -z "$host_port" ]; then host_port="$port"; fi
-require_port '--host-port' "$host_port"
+        def data():
+            header = f.read(2)
+            if len(header) != 2 or header[0] != 130 or header[1] >= 126:
+                return b""
+            return f.read(header[1])
 
-if [ "$demo" = true ]; then
-    [ "$#" -eq 0 ] || {
-        echo 'cellpose-gui: --demo cannot be combined with IMAGE' >&2
-        exit 2
-    }
-else
-    [ "$#" -le 1 ] || {
-        echo 'cellpose-gui: at most one startup IMAGE is supported' >&2
-        exit 2
-    }
-    if [ "$#" -eq 1 ]; then
-        [ -f "$1" ] || {
-            echo "cellpose-gui: image does not exist: $1" >&2
-            exit 2
-        }
-    fi
-fi
+        # RFB is a byte stream. A banner or the list of security types can
+        # arrive in multiple binary frames on a slower machine.
+        def read_at_least(n, buf=b""):
+            while len(buf) < n:
+                frame = data()
+                if not frame:
+                    return b""
+                buf += frame
+            return buf
 
-export DISPLAY="$display"
-export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
-export QT_API="${QT_API:-pyqt6}"
-export QT_X11_NO_MITSHM="${QT_X11_NO_MITSHM:-1}"
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+        banner = read_at_least(12)
+        if banner != b"RFB 003.008\n":
+            return False
+        mask = os.urandom(4)
+        sock.sendall(b"\x82\x8c" + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(banner)))
+        types = read_at_least(1)
+        if types:
+            types = read_at_least(types[0]+1, types)
+        return bool(types and types[0] == len(types)-1 and (2 if password else 1) in types[1:])
 
-log_dir="/tmp/cellpose-gui-$$"
-runtime_dir="$log_dir/runtime"
-mkdir -p /tmp/.X11-unix "$log_dir" "$runtime_dir"
-chmod 0700 "$runtime_dir"
-export XDG_RUNTIME_DIR="$runtime_dir"
-export XDG_CACHE_HOME="$log_dir/cache"
-export MPLCONFIGDIR="$log_dir/matplotlib"
 
-gui_url="http://${url_host}:${host_port}/vnc.html?autoconnect=1&resize=scale"
-shutdown_grace=5
-xvfb_pid=
-wm_pid=
-x11vnc_pid=
-app_pid=
-novnc_pid=
-probe_pid=
-auth_file=
-cleanup_in_progress=false
+class Session:
+    def __init__(self, args):
+        self.a = args
+        self.children = {}
+        self.logs = {}
+        self.stop = 0
+        self.root = None
+        self.root_id = None
+        self.endpoints = {}
+        self.xdir = Path("/tmp/.X11-unix")
+        self.xsocket = self.xdir / ("X" + args.display[1:])
+        self.xlock = Path(f"/tmp/.X{args.display[1:]}-lock")
+        self.env = dict(os.environ, DISPLAY=args.display)
 
-cleanup() {
-    [ "$cleanup_in_progress" = false ] || return 0
-    cleanup_in_progress=true
-    trap - INT TERM EXIT
-    for pid in "$probe_pid" "$novnc_pid" "$app_pid" "$x11vnc_pid" "$wm_pid" "$xvfb_pid"; do
-        [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
-    done
-    (
-        sleep "$shutdown_grace"
-        for pid in "$probe_pid" "$novnc_pid" "$app_pid" "$x11vnc_pid" "$wm_pid" "$xvfb_pid"; do
-            [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
-        done
-    ) &
-    watchdog_pid=$!
-    for pid in "$probe_pid" "$novnc_pid" "$app_pid" "$x11vnc_pid" "$wm_pid" "$xvfb_pid"; do
-        [ -n "$pid" ] && wait "$pid" 2>/dev/null || true
-    done
-    kill "$watchdog_pid" 2>/dev/null || true
-    wait "$watchdog_pid" 2>/dev/null || true
-    [ -n "$auth_file" ] && rm -f "$auth_file" 2>/dev/null || true
-}
+    def signal(self, sig, frame):
+        # A foreground TERM can be followed immediately by terminal hangup.
+        # Keep the first explicit stop and finish registering any pending child.
+        if self.stop and (self.stop != 128 + signal.SIGHUP or sig == signal.SIGHUP):
+            return
+        self.stop = 128 + sig
+        how = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "TERM", signal.SIGHUP: "HUP"}[sig]
+        # Avoid re-entering a buffered print. A disconnected terminal can
+        # reject both writes. Cleanup must still run with no output streams.
+        message = f"Stopping Cellpose GUI ({how}).\n".encode()
+        for fd in (1, 2):
+            try:
+                os.write(fd, message)
+                break
+            except OSError:
+                pass
 
-on_int() {
-    printf '\nStopping Cellpose GUI (Ctrl-C).\n'
-    cleanup
-    exit 130
-}
+    def active(self):
+        if self.stop:
+            raise InterruptedError()
 
-on_term() {
-    printf '\nStopping Cellpose GUI (TERM).\n'
-    cleanup
-    exit 143
-}
+    def verify_root(self):
+        if identity(self.root) != self.root_id:
+            raise RuntimeError("session directory replaced, keeping it intact")
 
-trap on_int INT
-trap on_term TERM
-trap cleanup EXIT
+    def start(self, name, *argv):
+        self.active()
+        self.verify_root()
+        out = (self.root / (name + ".log")).open("xb")
+        self.logs[name] = out
+        self.children[name] = subprocess.Popen(argv, env=self.env, stdin=subprocess.DEVNULL,
+                                               stdout=out, stderr=out, start_new_session=True)
+        self.active()
 
-cat <<EOF
+    def check(self, ready=False):
+        self.active()
+        self.verify_root()
+        # A supporting component failing takes priority over a simultaneous GUI close.
+        for name, child in self.children.items():
+            code = child.poll()
+            if name != "Cellpose" and code is not None:
+                raise RuntimeError(f"{name} exited (status {code})")
+        if "Cellpose" in self.children:
+            code = self.children["Cellpose"].returncode
+            if code is not None:
+                if ready:
+                    return code if code >= 0 else 128-code
+                raise RuntimeError(f"Cellpose exited before readiness (status {code})")
+        if time.monotonic() > self.deadline and not ready:
+            raise RuntimeError("GUI readiness timed out: check Xvfb, twm, x11vnc, noVNC and Cellpose")
 
-Cellpose GUI is starting.
+    def register_display(self):
+        if "Xvfb" not in self.children:
+            return False
+        if self.xdir.is_symlink() or identity(self.xdir) != self.xdir_id:
+            raise RuntimeError("X11 directory changed")
+        try:
+            owner = identity(self.xlock)
+            if owner[2:] != (stat.S_IFREG, os.getuid()):
+                raise RuntimeError("unowned X11 lock")
+            if self.xlock.read_bytes().strip() != str(self.children["Xvfb"].pid).encode():
+                return False
+            self.endpoints.setdefault(self.xlock, owner)
+            endpoint = identity(self.xsocket)
+            if endpoint[2:] != (stat.S_IFSOCK, os.getuid()):
+                raise RuntimeError("unowned X11 socket")
+            self.endpoints.setdefault(self.xsocket, endpoint)
+            return True
+        except FileNotFoundError:
+            return False
 
+    def command(self, *argv):
+        return subprocess.check_output(["xdotool", *argv], env=self.env,
+                                       stderr=subprocess.DEVNULL, timeout=1, text=True).strip()
+
+    def fit_window(self):
+        windows = self.command("search", "--onlyvisible", "--name", ".+").splitlines()
+        w, h = map(int, self.a.geometry.split("x"))
+        for window in windows:
+            title = self.command("getwindowname", window)
+            if self.a.image is not None:
+                if Path(self.a.image).name not in title:
+                    continue
+            elif self.a.demo:
+                if "cellpose-demo-" not in title:
+                    continue
+            elif not title.lower().startswith("cellpose"):
+                continue
+            self.command("windowsize", window, str(w), str(h))
+            self.command("windowmove", window, "0", "0")
+            self.command("windowfocus", window)
+            time.sleep(0.08)
+            size = dict(line.split("=", 1) for line in self.command(
+                "getwindowgeometry", "--shell", window).splitlines())
+            x, y, width, height = (int(size[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+            if (abs(x) <= 4 and abs(y) <= 4 and width >= w-4 and height >= h-4):
+                return f"window={window} x={x} y={y} width={width} height={height}"
+
+    def run(self):
+        a = self.a
+        if self.xdir.is_symlink():
+            raise RuntimeError("refusing linked X11 directory")
+        for path in (self.xlock, self.xsocket):
+            if os.path.lexists(path):
+                raise RuntimeError(f"display already occupied: {path}")
+        for addr, port in (("127.0.0.1", a.vnc_port), (a.bind_address, a.port)):
+            with socket.socket() as test:
+                test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    test.bind((addr, port))
+                except OSError as exc:
+                    raise RuntimeError(f"cannot bind {addr}:{port}: {exc}") from exc
+        self.root = Path(tempfile.mkdtemp(prefix="cellpose-gui-", dir="/tmp"))
+        self.root_id = identity(self.root)
+        port = a.host_port
+        report(f"""Cellpose GUI is starting.
 Open this URL after mapping the container port to the host:
-  ${gui_url}
-
-If this is running on a remote server over SSH, tunnel the host port first:
-  ssh -N -L ${host_port}:127.0.0.1:${host_port} user@server
-
-Then open the same URL in your local browser after the ready message.
-
+  http://{a.url_host}:{port}/vnc.html?autoconnect=1&resize=scale
+If remote, tunnel the host port first:
+  ssh -N -L {port}:127.0.0.1:{port} user@server
 Press Ctrl-C to stop this GUI session.
 Internal session logs:
-  ${log_dir}
+  {self.root}""")
+        self.active()
+        self.deadline = time.monotonic() + a.startup_timeout
+        self.env.update(XDG_RUNTIME_DIR=str(self.root), TMPDIR=str(self.root),
+                        XDG_CACHE_HOME=str(self.root / "cache"),
+                        MPLCONFIGDIR=str(self.root / "matplotlib"))
+        self.xdir.mkdir(mode=0o1777, exist_ok=True)
+        self.xdir_id = identity(self.xdir)
+        self.start("Xvfb", "Xvfb", a.display, "-screen", "0", a.geometry+"x24", "-nolisten", "tcp")
+        while True:
+            self.check()
+            try:
+                if self.register_display() and self.command("getdisplaygeometry"):
+                    break
+            except (OSError, subprocess.SubprocessError):
+                pass
+            time.sleep(0.04)
+        config = self.root / "twmrc"
+        config.write_text('RandomPlacement\nNoTitle\nBorderWidth 0\nNoGrabServer\n'
+                          'TitleFont "fixed"\nMenuFont "fixed"\nIconFont "fixed"\n'
+                          'IconManagerFont "fixed"\nResizeFont "fixed"\n')
+        self.check()
+        self.start("twm", "env", "LC_ALL=C", "twm", "-f", str(config))
+        auth = ["-nopw"]
+        if a.password:
+            auth = ["-rfbauth", str(self.root / "vnc.passwd")]
+            result = subprocess.run(["x11vnc", "-storepasswd", a.password, auth[1]],
+                                    env=self.env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=2)
+            if result.returncode:
+                raise RuntimeError("x11vnc could not store password")
+        # The single-threaded server can accept TCP but stall before RFB on
+        # Linux hosts with very high file limits. Do not open a second IPv6 port.
+        self.start("x11vnc", "x11vnc", "-display", a.display, "-localhost",
+                   "-threads", "-noipv6", "-no6", "-rfbportv6", "0",
+                   "-rfbport", str(a.vnc_port), *auth, "-forever", "-shared", "-quiet")
+        self.start("noVNC", "websockify", "--web", "/opt/noVNC",
+                   f"{a.bind_address}:{a.port}", f"127.0.0.1:{a.vnc_port}")
+        flags = (["--demo"] if a.demo else []) + (["--zstack"] if a.zstack else [])
+        if a.image is not None:
+            flags += ["--", a.image]
+        # Arbitrary container UIDs can lack a passwd entry. dbus-daemon
+        # refuses to start in that case. Qt/X11 itself needs no session bus.
+        try:
+            pwd.getpwuid(os.getuid())
+            bus = ["dbus-run-session", "--"]
+        except KeyError:
+            bus = []
+            self.env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
+        self.start("Cellpose", *bus, "cellpose-gui-launcher", *flags)
+        host = "127.0.0.1" if a.bind_address == "0.0.0.0" else a.bind_address
+        while True:
+            self.check()
+            try:
+                geometry = self.fit_window()
+                if geometry and probe(host, a.port, a.password):
+                    self.check()
+                    break
+            except (OSError, subprocess.SubprocessError, http.client.HTTPException):
+                pass
+            time.sleep(.18)
+        report(f"Desktop {a.geometry} {geometry}. VNC and noVNC connected.")
+        report("Cellpose GUI is ready.")
+        while True:
+            status = self.check(ready=True)
+            if status is not None:
+                time.sleep(.10)
+                return self.check(ready=True)
+            time.sleep(.15)
 
-EOF
+    def tails(self):
+        for name, f in self.logs.items():
+            try:
+                with open(f"/proc/self/fd/{f.fileno()}", "rb") as stream:
+                    stream.seek(max(0, os.fstat(f.fileno()).st_size-1800))
+                    tail = stream.read(1800).decode(errors="replace")
+                if self.a.password:
+                    tail = tail.replace(self.a.password, "[redacted]")
+                report(f"--- {name} log tail ---\n{tail}", True)
+            except OSError as exc:
+                report(f"{name} log unavailable: {exc}", True)
 
-Xvfb "$display" -screen 0 "${geometry}x24" -nolisten tcp >"$log_dir/xvfb.log" 2>&1 &
-xvfb_pid=$!
-i=0
-while [ ! -S "/tmp/.X11-unix/X${display_number}" ]; do
-    kill -0 "$xvfb_pid" 2>/dev/null || {
-        echo "cellpose-gui: Xvfb failed; see $log_dir/xvfb.log" >&2
-        tail -n 80 "$log_dir/xvfb.log" >&2 || true
-        exit 1
-    }
-    i=$((i + 1))
-    [ "$i" -lt "$startup_timeout" ] || {
-        echo 'cellpose-gui: Xvfb readiness timed out' >&2
-        exit 1
-    }
-    sleep 1
-done
+    def cleanup(self):
+        errors = []
+        try:
+            self.register_display()
+        except Exception as exc:
+            errors.append(str(exc))
+        # Each Popen starts its own session. Never signal an inherited group.
+        pending = {name: p for name, p in self.children.items() if p.pid > 1}
+        for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 1)):
+            for name, p in reversed(list(pending.items())):
+                try:
+                    os.killpg(p.pid, sig)
+                except ProcessLookupError:
+                    pass
+                except OSError as exc:
+                    errors.append(f"{name}: {exc}")
+            deadline = time.monotonic()+wait
+            while pending and time.monotonic() < deadline:
+                for name, p in list(pending.items()):
+                    if p.poll() is not None:
+                        # Reap adopted grandchildren even when running as PID 1.
+                        with contextlib.suppress(ChildProcessError):
+                            while os.waitpid(-p.pid, os.WNOHANG)[0]:
+                                pass
+                        try:
+                            os.killpg(p.pid, 0)
+                        except ProcessLookupError:
+                            del pending[name]
+                if pending:
+                    time.sleep(.05)
+        errors.extend(f"{n} still present after KILL" for n in pending)
+        for f in self.logs.values():
+            try:
+                f.close()
+            except OSError as exc:
+                errors.append(str(exc))
+        for path in (self.xsocket, self.xlock):
+            if "Xvfb" not in self.children:
+                break
+            try:
+                if identity(self.xdir) != self.xdir_id or "Xvfb" in pending:
+                    raise RuntimeError(f"cannot verify X11 cleanup for {path}")
+                if identity(path) != self.endpoints.get(path):
+                    raise RuntimeError(f"unverified X11 endpoint left intact: {path}")
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                errors.append(str(exc))
+        if self.root:
+            try:
+                self.verify_root()
+                shutil.rmtree(self.root)
+            except Exception as exc:
+                errors.append(str(exc))
+        for error in errors:
+            report(f"cellpose-gui: cleanup: {error}", True)
+        return not errors
 
-twm >"$log_dir/window-manager.log" 2>&1 &
-wm_pid=$!
 
-if [ -n "$password" ]; then
-    auth_file="$log_dir/vnc.passwd"
-    x11vnc -storepasswd "$password" "$auth_file" >/dev/null 2>&1
-    x11vnc -display "$display" -localhost -rfbport "$vnc_port" \
-      -rfbauth "$auth_file" -forever -shared -quiet >"$log_dir/x11vnc.log" 2>&1 &
-else
-    x11vnc -display "$display" -localhost -rfbport "$vnc_port" \
-      -nopw -forever -shared -quiet >"$log_dir/x11vnc.log" 2>&1 &
-fi
-x11vnc_pid=$!
+def main():
+    session = Session(arguments())
+    signal.signal(signal.SIGINT, session.signal)
+    signal.signal(signal.SIGTERM, session.signal)
+    signal.signal(signal.SIGHUP, session.signal)
+    # PR_SET_CHILD_SUBREAPER lets us reap the bridge workers and Qt process.
+    if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
+        report("cellpose-gui: cannot supervise session children", True)
+        return 1
+    status = 1
+    try:
+        status = session.run()
+        if status:
+            report(f"cellpose-gui: Cellpose exited (status {status})", True)
+            session.tails()
+    except InterruptedError:
+        pass
+    except Exception as exc:
+        report(f"cellpose-gui: {exc}", True)
+        session.tails()
+    finally:
+        clean = session.cleanup()
+    return session.stop or status or int(not clean)
 
-launcher_args=
-if [ "$demo" = true ]; then
-    launcher_args='--demo'
-fi
-if [ "$zstack" = true ]; then
-    launcher_args="$launcher_args --zstack"
-fi
-# launcher_args contains only fixed helper flags; IMAGE remains a quoted positional argument.
-if [ "$#" -eq 1 ]; then
-    dbus-run-session -- cellpose-gui-launcher $launcher_args -- "$1" \
-      >"$log_dir/application.log" 2>&1 &
-else
-    dbus-run-session -- cellpose-gui-launcher $launcher_args \
-      >"$log_dir/application.log" 2>&1 &
-fi
-app_pid=$!
 
-/opt/noVNC/utils/novnc_proxy --listen "${bind_address}:${port}" \
-  --vnc "127.0.0.1:${vnc_port}" >"$log_dir/novnc.log" 2>&1 &
-novnc_pid=$!
-
-i=0
-while :; do
-    curl -fsS --connect-timeout 1 --max-time 2 \
-      "http://127.0.0.1:${port}/vnc.html" >/dev/null 2>&1 &
-    probe_pid=$!
-    http_ready=false
-    if wait "$probe_pid"; then http_ready=true; fi
-    probe_pid=
-    window_ready=false
-    for window_id in $(xdotool search --onlyvisible --name '.*' 2>/dev/null || true); do
-        window_name="$(xdotool getwindowname "$window_id" 2>/dev/null || true)"
-        [ -n "$window_name" ] && { window_ready=true; break; }
-    done
-    if [ "$http_ready" = true ] && [ "$window_ready" = true ]; then break; fi
-    for pair in "$app_pid:Cellpose:application.log" "$novnc_pid:noVNC:novnc.log" \
-                "$x11vnc_pid:x11vnc:x11vnc.log"; do
-        pid="${pair%%:*}"
-        rest="${pair#*:}"
-        name="${rest%%:*}"
-        log="${rest#*:}"
-        kill -0 "$pid" 2>/dev/null || {
-            echo "cellpose-gui: $name exited before readiness; see $log_dir/$log" >&2
-            tail -n 80 "$log_dir/$log" >&2 || true
-            exit 1
-        }
-    done
-    i=$((i + 1))
-    [ "$i" -lt "$startup_timeout" ] || {
-        echo "cellpose-gui: GUI readiness timed out; logs are in $log_dir" >&2
-        tail -n 80 "$log_dir/application.log" >&2 || true
-        tail -n 40 "$log_dir/novnc.log" >&2 || true
-        exit 1
-    }
-    sleep 1
-done
-
-printf '\nCellpose GUI is ready.\n'
-
-while kill -0 "$app_pid" 2>/dev/null && kill -0 "$novnc_pid" 2>/dev/null; do
-    sleep 1
-done
-
-status=0
-if ! kill -0 "$app_pid" 2>/dev/null; then
-    wait "$app_pid" || status=$?
-    app_pid=
-else
-    wait "$novnc_pid" || status=$?
-    novnc_pid=
-fi
-cleanup
-exit "$status"
+if __name__ == "__main__":
+    sys.exit(main())

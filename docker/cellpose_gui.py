@@ -6,10 +6,11 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 
-EXPECTED_VERSION = "4.2.1.1"
+EXPECTED_VERSION = "4.3"
 
 
 def parse_args() -> argparse.Namespace:
@@ -54,7 +55,8 @@ def make_demo(zstack: bool) -> Path:
     image -= image.min()
     image = np.uint8(255 * image / image.max())
 
-    output = Path(f"/tmp/cellpose-demo-{os.getpid()}.tif")
+    with tempfile.NamedTemporaryFile(prefix="cellpose-demo-", suffix=".tif", delete=False) as tmp:
+        output = Path(tmp.name)
     if zstack:
         grayscale = image.astype(np.float32).mean(axis=2)
         planes = []
