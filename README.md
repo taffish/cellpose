@@ -8,6 +8,16 @@ Cellpose segments images and stacks on the CPU and lets you inspect and edit mas
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Graphical Interface](#graphical-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+**Cellpose 4.3** includes CPU support and a Qt desktop. Choose a program after the launcher.
+
+- **Command line** — `cellpose` takes the upstream options. Starting without arguments requires a display.
+- **Browser desktop** — `cellpose-gui` starts the graphical session and needs a reachable port.
+- **Python 3.12.13** — `python` supports `import cellpose` with `torch 2.13.0+cpu`, `torchvision 0.28.0+cpu` and `numpy 2.4.4`. See the [dependency constraints](docker/constraints.txt).
+
+Model weights are separate. Missing files can trigger network downloads. The `myLocalCluster` helper overwrites its Dask configuration and deletes it by default. Keep a backup.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
