@@ -8,7 +8,7 @@ Cellpose is developed by the [Cellpose project](https://www.cellpose.org/). [TAF
 
 **TAFFISH Tool** · `cellpose` · `4.3-r1`
 
-📖 **Usage guide** — Explore commands and parameters on [TAFFISH Hub](https://taffish.github.io/en/apps/cellpose/4.3-r1/).\
+📖 **Usage guide** — See how to install and use this version on [TAFFISH Hub](https://taffish.github.io/en/apps/cellpose/4.3-r1/).\
 📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/cellpose) and [GHCR](https://github.com/taffish/cellpose/pkgs/container/cellpose).
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Graphical Interface](#graphical-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
